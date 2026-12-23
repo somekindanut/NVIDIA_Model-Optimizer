@@ -2,7 +2,7 @@
 <html lang="en" data-accent-color="green" data-content_root="../../">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>quant_utils - Model Optimizer 0.0.1.dev1+ga0499c7c5</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="quantized_weight_export" href="modelopt.torch.export.quantized_weight_export.html" /><link rel="prev" title="quant_format" href="modelopt.torch.export.quant_format.html" /><script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>quant_utils - Model Optimizer 0.0.1.dev1+g537f3c2ea</title><link rel="index" title="Index" href="../../genindex.html" /><link rel="search" title="Search" href="../../search.html" /><link rel="next" title="quantized_weight_export" href="modelopt.torch.export.quantized_weight_export.html" /><link rel="prev" title="quant_format" href="modelopt.torch.export.quant_format.html" /><script>
     function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
     setColorMode(localStorage._theme||"auto");
   </script><link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=e1a1ceaf" />
@@ -545,7 +545,7 @@ data-aria-dark="Switch to auto color mode">
 <td><p>Returns the weight scaling factor.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="#modelopt.torch.export.quant_utils.get_weight_scaling_factor_2" title="modelopt.torch.export.quant_utils.get_weight_scaling_factor_2"><code class="xref py py-obj docutils literal notranslate"><span class="pre">get_weight_scaling_factor_2</span></code></a></p></td>
-<td><p>Returns the secondary weight scaling factor.</p></td>
+<td><p>Return the secondary weight scaling factor when the weight uses one.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference internal" href="#modelopt.torch.export.quant_utils.has_quantized_modules" title="modelopt.torch.export.quant_utils.has_quantized_modules"><code class="xref py py-obj docutils literal notranslate"><span class="pre">has_quantized_modules</span></code></a></p></td>
 <td><p>Check if a model has any quantized modules.</p></td>
@@ -847,7 +847,7 @@ for diffusion models, whose attention quantizers do not represent a cache.</p></
 <dl class="py function">
 <dt class="sig sig-object py" id="modelopt.torch.export.quant_utils.get_weight_scaling_factor_2">
 <span class="sig-name descname"><span class="pre">get_weight_scaling_factor_2</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">module</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">weight_name</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'weight'</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#modelopt.torch.export.quant_utils.get_weight_scaling_factor_2" title="Link to this definition">#</a></dt>
-<dd><p>Returns the secondary weight scaling factor.</p>
+<dd><p>Return the secondary weight scaling factor when the weight uses one.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -856,7 +856,7 @@ for diffusion models, whose attention quantizers do not represent a cache.</p></
 </ul>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><em>Tensor</em></p>
+<dd class="field-even"><p><em>Tensor</em> | <em>None</em></p>
 </dd>
 </dl>
 </dd></dl>
