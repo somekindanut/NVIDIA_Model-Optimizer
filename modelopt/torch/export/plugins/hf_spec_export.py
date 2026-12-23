@@ -30,6 +30,8 @@ import torch.nn as nn
 from safetensors import safe_open
 from safetensors.torch import save_file
 
+from modelopt.torch.quantization import set_quantizer_by_cfg_context
+from modelopt.torch.quantization.qtensor.base_qtensor import QTensorWrapper
 from modelopt.torch.utils.plugins.hf_checkpoint_utils import (
     indexed_weight_map,
     resolve_checkpoint_file,
@@ -258,6 +260,8 @@ class EagleExporter(SpeculativeDecodingExporter):
         allowed_keys_single_layer = (
             expected_keys_single_layer["required"] | expected_keys_single_layer["optional"]
         )
+        if self._target_hidden_size() is not None:
+            allowed_keys_single_layer = allowed_keys_single_layer | {"embed_tokens"}
         for key in export_sd:
             assert (
                 re.sub(r"layers\.\d+\.", "layers.0.", key.rsplit(".", 1)[0])
@@ -274,6 +278,18 @@ class EagleExporter(SpeculativeDecodingExporter):
         # Use base model's lm head if draft model doesn't have one
         if "lm_head.weight" not in export_sd:
             export_sd["lm_head.weight"] = full_state_dict["lm_head.weight"]
+
+        # Runtimes expect a narrow draft's own [vocab, hidden_size] embedding, so fold the
+        # input_adapter into one. A quantized export packs the adapter in place, so export()
+        # folds it beforehand.
+        adapter = export_sd.pop("input_adapter.weight", None)
+        export_sd = {k: v for k, v in export_sd.items() if not k.startswith("input_adapter.")}
+        embed_tokens = getattr(self, "_embed_tokens", None)
+        if embed_tokens is None and adapter is not None:
+            embedding = full_state_dict[f"{self.model.base_model_embeddings_path}.weight"]
+            embed_tokens = self._fold_input_adapter(embedding, adapter)
+        if embed_tokens is not None:
+            export_sd["embed_tokens.weight"] = embed_tokens
 
         self._check_valid_sd(export_sd)
 
@@ -322,7 +338,60 @@ class EagleExporter(SpeculativeDecodingExporter):
         if template_config.get("rope_theta") is None and rope_cfg:
             template_config["rope_theta"] = rope_cfg.get("rope_theta")
 
+        # A runtime sizes fc from the target's width; written only when it differs.
+        target_hidden_size = self._target_hidden_size()
+        if target_hidden_size is not None:
+            template_config["target_hidden_size"] = target_hidden_size
+
         return template_config
+
+    @staticmethod
+    @torch.no_grad()
+    def _fold_input_adapter(embedding, adapter, chunk_rows=16384):
+        """``embedding @ W^T`` on the embedding's device, which may differ from the draft's.
+
+        ``adapter`` is the weight or the adapter module. For a module, what calibration moved out
+        of its weight is added back, as its forward applies it: the pre-quant scales of
+        SmoothQuant and AWQ, and the low-rank part of SVDQuant. This gives the dense product.
+        """
+        if isinstance(adapter, nn.Module):
+            if isinstance(adapter.weight, QTensorWrapper):
+                raise ValueError(
+                    "The input_adapter weight is compressed (mtq.compress), so it can't be folded "
+                    "into embed_tokens; export the narrow EAGLE-3 draft before compressing it."
+                )
+            weight = adapter.weight.float()
+
+            def tensor(quantizer, name):
+                value = getattr(getattr(adapter, quantizer, None), name, None)
+                return None if value is None else value.to(weight.device).float()
+
+            weight_scale = tensor("weight_quantizer", "pre_quant_scale")
+            if weight_scale is not None:
+                weight = weight * weight_scale.reshape(1, -1)
+            lora_a = tensor("weight_quantizer", "svdquant_lora_a")
+            lora_b = tensor("weight_quantizer", "svdquant_lora_b")
+            if lora_a is not None and lora_b is not None:
+                weight = weight + lora_b @ lora_a
+            input_scale = tensor("input_quantizer", "pre_quant_scale")
+            if input_scale is not None:
+                weight = weight * input_scale.reshape(1, -1)
+            adapter = weight
+        adapter = adapter.to(embedding.device).float()
+        # Project in chunks of rows, so FP32 copies stay small next to a large vocabulary.
+        out = embedding.new_empty(embedding.shape[0], adapter.shape[0])
+        for start in range(0, embedding.shape[0], chunk_rows):
+            rows = embedding[start : start + chunk_rows].float()
+            out[start : start + chunk_rows] = (rows @ adapter.T).to(embedding.dtype)
+        return out
+
+    def _target_hidden_size(self):
+        """The base model's width if the draft runs at another, else None."""
+        eagle_config = self.model.eagle_config
+        target_hidden_size = getattr(eagle_config, "target_hidden_size", None)
+        if target_hidden_size is None or target_hidden_size == eagle_config.hidden_size:
+            return None
+        return target_hidden_size
 
     def _export_lora(self, export_dir: Path, full_sd: dict):
         """Export base model LoRA adapter weights alongside the eagle module artifacts."""
@@ -370,11 +439,48 @@ class EagleExporter(SpeculativeDecodingExporter):
         export_dir = Path(export_dir)
         export_dir.mkdir(parents=True, exist_ok=True)
 
+        # Fold a narrow draft's input_adapter before a quantized export packs it in place.
+        self._embed_tokens = None
+        if self._target_hidden_size() is not None:
+            self._embed_tokens = self._fold_input_adapter(
+                self.model.get_submodule(self.model.base_model_embeddings_path).weight,
+                self.model.eagle_module.input_adapter,
+            )
+
         # Export quantized modules
         if has_quant_opt(self.model):
+            from ..quant_utils import get_quant_config
             from ..unified_export_hf import _export_transformers_checkpoint
 
-            full_sd, hf_quant_config = _export_transformers_checkpoint(self.model, dtype)
+            with ExitStack() as stack:
+                if self._embed_tokens is not None:
+                    # The adapter isn't exported, so keep it out of the quantization config.
+                    stack.enter_context(
+                        set_quantizer_by_cfg_context(
+                            self.model.eagle_module.input_adapter,
+                            [{"quantizer_name": "*", "enable": False}],
+                        )
+                    )
+                    # Describe only the shipped draft, by its exported names, not the verifier.
+                    draft_quant_config = get_quant_config(self.model.eagle_module)
+                full_sd, hf_quant_config = _export_transformers_checkpoint(self.model, dtype)
+            if self._embed_tokens is not None:
+                # Unquantized layers are exported in dtype; the folded table is one of them.
+                if dtype is not None:
+                    self._embed_tokens = self._embed_tokens.to(dtype)
+                quantization = draft_quant_config["quantization"]
+                if (
+                    quantization["quant_algo"] is None
+                    and quantization["kv_cache_quant_algo"] is None
+                ):
+                    # Only the verifier is quantized, so the draft ships dense.
+                    hf_quant_config = None
+                else:
+                    exclude_modules = set(quantization.get("exclude_modules", []))
+                    exclude_modules.discard("input_adapter")
+                    exclude_modules.add("embed_tokens")
+                    quantization["exclude_modules"] = sorted(exclude_modules)
+                    hf_quant_config = draft_quant_config
         else:
             full_sd, hf_quant_config = self.model.state_dict(), None
 
