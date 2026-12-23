@@ -2,7 +2,7 @@
 <html lang="en" data-accent-color="green" data-content_root="../">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Installation for Linux - Model Optimizer 0.0.1.dev1+g537f3c2ea</title><link rel="index" title="Index" href="../genindex.html" /><link rel="search" title="Search" href="../search.html" /><link rel="next" title="Installation for Windows" href="windows/_installation_for_Windows.html" /><link rel="prev" title="Installation" href="2_installation.html" /><script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Installation for Linux - Model Optimizer 0.0.1.dev1+g53213aedc</title><link rel="index" title="Index" href="../genindex.html" /><link rel="search" title="Search" href="../search.html" /><link rel="next" title="Installation for Windows" href="windows/_installation_for_Windows.html" /><link rel="prev" title="Installation" href="2_installation.html" /><script>
     function setColorMode(t){let e=document.documentElement;e.setAttribute("data-color-mode",t);let a=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches,s=t;"auto"===t&&(s=a?"dark":"light"),"light"===s?(e.classList.remove("dark"),e.classList.add("light")):(e.classList.remove("light"),e.classList.add("dark"))}
     setColorMode(localStorage._theme||"auto");
   </script><link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=e1a1ceaf" />
@@ -605,25 +605,53 @@ need to be installed to correctly use the corresponding modules:</p>
 <p><strong>CUDA specific dependencies</strong></p>
 <ul class="simple">
 <li><p>On Linux x86-64, <code class="docutils literal notranslate"><span class="pre">nvidia-modelopt[onnx]</span></code> installs <code class="docutils literal notranslate"><span class="pre">cupy-cuda13x</span></code> and ONNX Runtime GPU 1.30.x for CUDA 13. See the CUDA 12 alternative below if you need CUDA 12.</p></li>
-<li><p>On Linux aarch64 (e.g. GB300 or DGX Spark), <code class="docutils literal notranslate"><span class="pre">nvidia-modelopt[onnx]</span></code> installs <code class="docutils literal notranslate"><span class="pre">cupy-cuda13x</span></code> and ONNX Runtime GPU 1.32.x for CUDA 13. The ONNX Runtime wheel needs glibc 2.34 or later (e.g. Ubuntu 22.04).</p></li>
+<li><p>On Linux aarch64, including WSL on Windows ARM64, <code class="docutils literal notranslate"><span class="pre">nvidia-modelopt[onnx]</span></code> installs <code class="docutils literal notranslate"><span class="pre">cupy-cuda13x</span></code> and ONNX Runtime GPU 1.32.x for CUDA 13. The ONNX Runtime wheel needs glibc 2.34 or later (e.g. Ubuntu 22.04). For native Windows ARM64, see <a class="reference internal" href="windows/_installation_windows_arm64.html#install-page-windows-arm64"><span class="std std-ref">the Windows on Arm guide</span></a>.</p></li>
 </ul>
 <p>ONNX Runtime GPU needs CUDA 13 and cuDNN 9 libraries; the default CUDA-enabled PyTorch wheels install
 them. Without a usable GPU, ONNX Runtime falls back to the CPU.</p>
 <p><strong>Upgrading or switching ONNX Runtime on Linux aarch64</strong></p>
 <p>Earlier ModelOpt releases installed the CPU-only <code class="docutils literal notranslate"><span class="pre">onnxruntime</span></code> package on Linux aarch64. It provides
 the same Python module as <code class="docutils literal notranslate"><span class="pre">onnxruntime-gpu</span></code>, and pip does not remove one when it installs the other.
-Remove both packages before you upgrade an existing environment, then check that
-<code class="docutils literal notranslate"><span class="pre">CUDAExecutionProvider</span></code> is listed:</p>
+Remove both packages before you upgrade an existing environment:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span data-line="1">pip<span class="w"> </span>uninstall<span class="w"> </span>-y<span class="w"> </span>onnxruntime<span class="w"> </span>onnxruntime-gpu
 </span><span data-line="2">pip<span class="w"> </span>install<span class="w"> </span>-U<span class="w"> </span><span class="s2">"nvidia-modelopt[onnx]"</span>
-</span><span data-line="3">python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import onnxruntime as ort; print(ort.get_available_providers())"</span>
 </span></pre></div>
 </div>
-<p>To use the CPU-only ONNX Runtime instead, replace the package after you install ModelOpt:</p>
+<p>Then run a small model on the GPU. <code class="docutils literal notranslate"><span class="pre">get_available_providers()</span></code> is not enough, because it lists
+<code class="docutils literal notranslate"><span class="pre">CUDAExecutionProvider</span></code> even when the CUDA libraries cannot be loaded. This check fails if ONNX
+Runtime falls back to the CPU:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span data-line="1">python<span class="w"> </span>-<span class="w"> </span><span class="s">&lt;&lt;'EOF'</span>
+</span><span data-line="2"><span class="s">import numpy as np</span>
+</span><span data-line="3"><span class="s">import onnx.parser</span>
+</span><span data-line="4"><span class="s">import onnxruntime as ort</span>
+</span><span data-line="5">
+</span><span data-line="6"><span class="s">ort.preload_dlls()  # Load the CUDA and cuDNN libraries installed by pip</span>
+</span><span data-line="7"><span class="s">model = onnx.parser.parse_model(</span>
+</span><span data-line="8"><span class="s">    '&lt;ir_version: 9, opset_import: ["": 17]&gt;'</span>
+</span><span data-line="9"><span class="s">    "check (float[2,2] x) =&gt; (float[2,2] y) { y = MatMul(x, x) }"</span>
+</span><span data-line="10"><span class="s">)</span>
+</span><span data-line="11"><span class="s">options = ort.SessionOptions()</span>
+</span><span data-line="12"><span class="s">options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")</span>
+</span><span data-line="13"><span class="s">session = ort.InferenceSession(</span>
+</span><span data-line="14"><span class="s">    model.SerializeToString(), options, providers=["CUDAExecutionProvider"]</span>
+</span><span data-line="15"><span class="s">)</span>
+</span><span data-line="16"><span class="s">assert "CUDAExecutionProvider" in session.get_providers(), "ONNX Runtime fell back to the CPU"</span>
+</span><span data-line="17"><span class="s">print(session.run(None, {"x": np.eye(2, dtype=np.float32)})[0])</span>
+</span><span data-line="18"><span class="s">EOF</span>
+</span></pre></div>
+</div>
+<p><strong>CPU-only alternative on Linux aarch64</strong></p>
+<p>To use the CPU-only ONNX Runtime, e.g. with glibc older than 2.34, install the ONNX dependencies
+explicitly instead of using <code class="docutils literal notranslate"><span class="pre">[onnx]</span></code> or <code class="docutils literal notranslate"><span class="pre">[all]</span></code>, which require <code class="docutils literal notranslate"><span class="pre">onnxruntime-gpu</span></code>. Use the same
+commands to upgrade:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span data-line="1">pip<span class="w"> </span>uninstall<span class="w"> </span>-y<span class="w"> </span>onnxruntime<span class="w"> </span>onnxruntime-gpu
-</span><span data-line="2">pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"onnxruntime~=1.24.2"</span>
+</span><span data-line="2">pip<span class="w"> </span>install<span class="w"> </span>-U<span class="w"> </span>nvidia-modelopt
+</span><span data-line="3">pip<span class="w"> </span>install<span class="w"> </span>cppimport<span class="w"> </span>lief<span class="w"> </span>ml_dtypes<span class="w"> </span><span class="s2">"onnx-graphsurgeon&gt;=0.6.1"</span><span class="w"> </span><span class="s2">"onnx~=1.21.0"</span><span class="w"> </span><span class="se">\</span>
+</span><span data-line="4"><span class="w">    </span><span class="s2">"onnxconverter-common~=1.16.0"</span><span class="w"> </span>onnxscript<span class="w"> </span><span class="s2">"onnxslim&gt;=0.1.78"</span><span class="w"> </span><span class="s2">"polygraphy&gt;=0.53.4"</span><span class="w"> </span><span class="se">\</span>
+</span><span data-line="5"><span class="w">    </span><span class="s2">"onnxruntime~=1.24.2"</span>
 </span></pre></div>
 </div>
+<p>Other extras, such as <code class="docutils literal notranslate"><span class="pre">nvidia-modelopt[hf]</span></code>, can be installed as usual.</p>
 <p><strong>CUDA 12.8 alternative on Linux x86-64</strong></p>
 <p>The stable CUDA 12.8 ONNX Runtime Python wheel is currently 1.29.0. Start from a
 Python environment with CUDA 12-compatible PyTorch, then install the base
